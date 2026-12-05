@@ -2251,7 +2251,8 @@ int run_desktop_encode_session(
     std::uint16_t requested_output_height,
     std::uint16_t frame_rate,
     std::string_view capture_display_device,
-    float cursor_size_scale) {
+    float cursor_size_scale,
+    DecodeLimits decode_limits) {
     if (duration <= std::chrono::seconds::zero()) {
         throw std::invalid_argument("encode duration must be positive");
     }
@@ -2304,6 +2305,24 @@ int run_desktop_encode_session(
             } else {
                 width = std::max(2U, static_cast<UINT>(scaled_width / source.height()) & ~1U);
             }
+        }
+        // The Android receiver reports its selected decoder budget in
+        // HELLO_ACK. Clamp here as well so "follow the source size" cannot
+        // configure a stream the hardware cannot decode.
+        const UINT unclamped_width = width;
+        const UINT unclamped_height = height;
+        const auto clamped = clamp_to_decode_limits(
+            static_cast<std::uint16_t>(width),
+            static_cast<std::uint16_t>(height),
+            frame_rate,
+            decode_limits);
+        width = clamped.first;
+        height = clamped.second;
+        if (width != unclamped_width || height != unclamped_height) {
+            std::cout << "Decoder limit " << decode_limits.max_width << 'x'
+                      << decode_limits.max_height << " (" << decode_limits.max_blocks_per_second
+                      << " blocks/s): " << unclamped_width << 'x' << unclamped_height
+                      << " -> " << width << 'x' << height << '\n';
         }
         return std::pair(width, height);
     };

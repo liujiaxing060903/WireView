@@ -167,6 +167,17 @@ final class VideoDecoder implements AutoCloseable {
         resetDecoderHealth();
         final long beginNanos = System.nanoTime();
         try {
+            final int requestedFrameRate = Math.max(
+                    1, streamConfig.frameRateNumerator / streamConfig.frameRateDenominator);
+            if (!selectedDecoder.canDecode(
+                    streamConfig.width, streamConfig.height, requestedFrameRate)) {
+                final String warning = "警告：视频 " + streamConfig.width + "×" + streamConfig.height
+                        + "@" + requestedFrameRate + " 超出解码器 " + selectedDecoder.name
+                        + " 的上限 " + selectedDecoder.limitLabel() + "，仍尝试启动";
+                Log.w(TAG, warning);
+                PersistentDiagnosticLog.record(TAG, "decode-limit " + warning);
+                listener.onDecoderStatus(warning);
+            }
             MediaFormat format = MediaFormat.createVideoFormat(
                     MediaFormat.MIMETYPE_VIDEO_AVC,
                     streamConfig.width,
@@ -225,6 +236,14 @@ final class VideoDecoder implements AutoCloseable {
                             listener.onDecoderStatus("解码失败：" + error.getMessage());
                         }
                     }));
+        } catch (MediaCodec.CodecException error) {
+            Log.e(TAG, "Cannot configure decoder", error);
+            ++decoderErrors;
+            releaseCodec();
+            reportDecoderHealth(true);
+            final String message = decoderFailureMessage(error);
+            PersistentDiagnosticLog.record(TAG, "decode-failure " + message);
+            listener.onDecoderStatus(message);
         } catch (IOException | IllegalArgumentException | IllegalStateException error) {
             Log.e(TAG, "Cannot configure decoder", error);
             ++decoderErrors;
@@ -232,6 +251,23 @@ final class VideoDecoder implements AutoCloseable {
             reportDecoderHealth(true);
             listener.onDecoderStatus("解码器启动失败：" + error.getMessage());
         }
+    }
+
+    private String decoderFailureMessage(MediaCodec.CodecException error) {
+        final int code = error.getErrorCode();
+        final String requested = streamConfig == null ? "未知尺寸"
+                : streamConfig.width + "×" + streamConfig.height + "@"
+                        + (streamConfig.frameRateNumerator / Math.max(1, streamConfig.frameRateDenominator));
+        final String limit = selectedDecoder == null ? "未知" : selectedDecoder.limitLabel();
+        final boolean insufficient = code == MediaCodec.CodecException.ERROR_INSUFFICIENT_RESOURCE
+                || code == -12;
+        if (insufficient) {
+            return "解码器资源不足：无法解码 " + requested + "，解码器 " + selectedDecoder.name
+                    + " 的上限为 " + limit + "。请在控制中心高级设置把“复制 · 传输画面上限”"
+                    + "改为 1920×1080 或更低后重新开始。";
+        }
+        return "解码器启动失败：" + error.getMessage() + "（错误码 " + code + "，请求 "
+                + requested + "，上限 " + limit + "）";
     }
 
     private void queueFrameOnWorker(Protocol.Packet packet, long arrivalMicros) {

@@ -1048,10 +1048,10 @@ public final class MainActivity extends Activity implements ConnectionClient.Lis
                 maximumRefreshRate = Math.max(maximumRefreshRate, mode.getRefreshRate());
             }
         }
-        ByteBuffer payload = ByteBuffer.allocate(18 + modelName.length + manufacturerName.length)
+        ByteBuffer payload = ByteBuffer.allocate(26 + modelName.length + manufacturerName.length)
                 .order(ByteOrder.LITTLE_ENDIAN);
         payload.put((byte) 'W').put((byte) 'V').put((byte) 'P').put((byte) 'C');
-        payload.put((byte) 2); // Device profile schema version.
+        payload.put((byte) 3); // Device profile schema version: decoder limits appended.
         payload.put((byte) (isTablet ? 1 : 0));
         payload.putShort(clampUnsignedShort(displayWidth));
         payload.putShort(clampUnsignedShort(displayHeight));
@@ -1061,6 +1061,15 @@ public final class MainActivity extends Activity implements ConnectionClient.Lis
         payload.putShort(clampUnsignedShort(manufacturerName.length));
         payload.put(modelName);
         payload.put(manufacturerName);
+        // Schema 3: the hardware decoder actually selected for playback. The
+        // host uses these limits to keep the encoded stream decodable instead
+        // of discovering the overflow through an opaque CodecException.
+        payload.putShort(clampUnsignedShort(
+                selectedDecoder == null ? 0 : selectedDecoder.maxWidth));
+        payload.putShort(clampUnsignedShort(
+                selectedDecoder == null ? 0 : selectedDecoder.maxHeight));
+        payload.putInt(selectedDecoder == null ? 0
+                : (int) Math.min(Integer.MAX_VALUE, selectedDecoder.maxBlocksPerSecond));
         return payload.array();
     }
 

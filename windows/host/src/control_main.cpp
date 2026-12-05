@@ -304,6 +304,9 @@ struct ControlState {
     std::uint16_t detected_device_width{};
     std::uint16_t detected_device_height{};
     std::uint16_t detected_device_max_refresh{};
+    std::uint16_t detected_decoder_max_width{};
+    std::uint16_t detected_decoder_max_height{};
+    std::uint32_t detected_decoder_max_blocks_per_second{};
     std::optional<RecoveredVddSession> recovered_vdd_session;
     std::size_t recovered_vdd_record_count{0U};
 };
@@ -1004,10 +1007,24 @@ void apply_detected_device_profile(
     const std::wstring& width_text,
     const std::wstring& height_text,
     const std::wstring& active_refresh_text,
-    const std::wstring& maximum_refresh_text) {
+    const std::wstring& maximum_refresh_text,
+    const std::wstring& decoder_width_text = L"",
+    const std::wstring& decoder_height_text = L"",
+    const std::wstring& decoder_blocks_text = L"") {
     const auto nominal_refresh = [](const std::wstring& text) -> std::uint16_t {
         const double hz = std::wcstod(text.c_str(), nullptr);
         return hz >= 1.0 && hz <= 1000.0 ? static_cast<std::uint16_t>(std::lround(hz)) : 0U;
+    };
+    const auto parse_unsigned = [](const std::wstring& text, std::uint32_t maximum) -> std::uint32_t {
+        if (text.empty()) {
+            return 0U;
+        }
+        try {
+            const unsigned long value = std::stoul(text);
+            return value <= maximum ? static_cast<std::uint32_t>(value) : 0U;
+        } catch (const std::exception&) {
+            return 0U;
+        }
     };
     try {
         const unsigned long width = std::stoul(width_text);
@@ -1017,17 +1034,29 @@ void apply_detected_device_profile(
         if (width == 0UL || height == 0UL || width > 65535UL || height > 65535UL) {
             return;
         }
+        const auto decoder_width = static_cast<std::uint16_t>(
+            parse_unsigned(decoder_width_text, 65535U));
+        const auto decoder_height = static_cast<std::uint16_t>(
+            parse_unsigned(decoder_height_text, 65535U));
+        const auto decoder_blocks = parse_unsigned(
+            decoder_blocks_text, (std::numeric_limits<std::uint32_t>::max)());
         const auto resolution = std::pair{
             static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)};
         g_state.device_active_refresh = active_refresh != 0U ? std::to_wstring(active_refresh) : L"--";
         if (g_state.detected_device_width == resolution.first &&
             g_state.detected_device_height == resolution.second &&
-            g_state.detected_device_max_refresh == maximum_refresh) {
+            g_state.detected_device_max_refresh == maximum_refresh &&
+            g_state.detected_decoder_max_width == decoder_width &&
+            g_state.detected_decoder_max_height == decoder_height &&
+            g_state.detected_decoder_max_blocks_per_second == decoder_blocks) {
             return;
         }
         g_state.detected_device_width = resolution.first;
         g_state.detected_device_height = resolution.second;
         g_state.detected_device_max_refresh = maximum_refresh;
+        g_state.detected_decoder_max_width = decoder_width;
+        g_state.detected_decoder_max_height = decoder_height;
+        g_state.detected_decoder_max_blocks_per_second = decoder_blocks;
         const bool high_refresh = maximum_refresh >= 119U;
         const std::uint16_t vdd_refresh = maximum_refresh == 60U || maximum_refresh == 144U
             ? maximum_refresh : 240U;
@@ -1044,6 +1073,10 @@ void apply_detected_device_profile(
         g_state.device_profile_note = L"已识别设备 " + std::to_wstring(width) + L"×" +
             std::to_wstring(height) + L"。推荐副屏档位 " + std::to_wstring(vdd_refresh) +
             L" Hz，主机发送目标 " + (high_refresh ? L"120 FPS。" : L"60 FPS。");
+        if (decoder_width >= 32U && decoder_height >= 32U) {
+            g_state.device_profile_note += L"设备解码上限 " + std::to_wstring(decoder_width) +
+                L"×" + std::to_wstring(decoder_height) + L"，超出上限的视频会自动等比缩小。";
+        }
         update_recommendation();
     } catch (const std::exception&) {
     }
@@ -1886,6 +1919,9 @@ void reset_android_device_identity() {
     g_state.detected_device_width = 0U;
     g_state.detected_device_height = 0U;
     g_state.detected_device_max_refresh = 0U;
+    g_state.detected_decoder_max_width = 0U;
+    g_state.detected_decoder_max_height = 0U;
+    g_state.detected_decoder_max_blocks_per_second = 0U;
     if (g_state.pending_device_mode) {
         g_state.pending_device_mode.reset();
         populate_resolution_selector();
@@ -2329,7 +2365,9 @@ std::optional<std::wstring> read_script_status() {
     const bool has_device_profile = !android_width.empty() && android_width != L"0" &&
         !android_height.empty() && android_height != L"0";
     if (has_device_profile && !android_connection_lost) {
-        apply_detected_device_profile(android_width, android_height, android_refresh_hz, android_max_refresh_hz);
+        apply_detected_device_profile(android_width, android_height, android_refresh_hz, android_max_refresh_hz,
+            value_for(L"decoder_max_width"), value_for(L"decoder_max_height"),
+            value_for(L"decoder_max_blocks_per_second"));
     }
     if (!client.empty() && !android_connection_lost) {
         g_state.device_name = friendly_android_device_name(
@@ -3901,7 +3939,10 @@ void poll_device_detection(HWND window) {
         const auto width = status_value(status, L"android_width");
         if (!width.empty()) {
             apply_detected_device_profile(width, status_value(status, L"android_height"),
-                status_value(status, L"android_refresh_hz"), status_value(status, L"android_max_refresh_hz"));
+                status_value(status, L"android_refresh_hz"), status_value(status, L"android_max_refresh_hz"),
+                status_value(status, L"decoder_max_width"),
+                status_value(status, L"decoder_max_height"),
+                status_value(status, L"decoder_max_blocks_per_second"));
         }
     }
     if (!was_connected) {
@@ -5627,6 +5668,10 @@ void publish_web_state() {
     add_string(L"deviceCategory", g_state.device_is_tablet ? L"tablet" : L"phone");
     add_string(L"deviceResolution", g_state.detected_device_width == 0U ? L"" :
         std::to_wstring(g_state.detected_device_width) + L"×" + std::to_wstring(g_state.detected_device_height));
+    add_string(L"decoderLimit", g_state.detected_decoder_max_width < 32U ||
+            g_state.detected_decoder_max_height < 32U ? L"" :
+        std::to_wstring(g_state.detected_decoder_max_width) + L"×" +
+            std::to_wstring(g_state.detected_decoder_max_height));
     add_string(L"deviceRefresh", g_state.device_active_refresh);
     add_string(L"status", g_state.current_status.empty() ? L"准备就绪。" : g_state.current_status);
     add_string(L"resolution", selector_text(g_state.resolution_selector));
