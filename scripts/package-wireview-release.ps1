@@ -1,8 +1,8 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '2.0.2',
-    [string]$BuildDirectory = 'build/windows-version-2.0.2'
+    [string]$Version = '2.0.3',
+    [string]$BuildDirectory = 'build/windows-version-2.0.3'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,7 +50,7 @@ if (@($apkMetadata.elements).Count -ne 1 -or
     $apkMetadata.elements[0].versionName -ne $Version) {
     throw "Android APK 版本与发布版本 $Version 不一致，请先重新构建 Android。"
 }
-$webIndex = Get-Content -Raw -LiteralPath (Join-Path $runtimeDirectory 'web/index.html')
+$webIndex = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $runtimeDirectory 'web/index.html')
 if ($webIndex -notmatch [regex]::Escape("版本 $Version")) {
     throw "Windows 控制中心版本与发布版本 $Version 不一致，请先重新构建 Windows。"
 }

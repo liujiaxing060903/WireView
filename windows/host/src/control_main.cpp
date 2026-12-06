@@ -5788,7 +5788,7 @@ void handle_web_message(std::wstring_view message) {
             }
         }
         const auto* url = message == L"open-mirror-page" ? L"https://wwbkc.lanzoue.com/b01euxnp0d"
-            : L"https://github.com/liujiaxing060903/WireView/releases/latest";
+            : L"https://github.com/xmp777/WireView/releases/latest";
         const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open",
             url, nullptr, nullptr, SW_SHOWNORMAL));
         if (result <= 32) { set_status(L"无法打开浏览器，请从 GitHub 下载新版 WireView。"); }

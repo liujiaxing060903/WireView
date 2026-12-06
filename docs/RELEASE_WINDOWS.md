@@ -1,13 +1,13 @@
-# WireView 2.0.2 使用说明
+# WireView 2.0.3 使用说明
 
 WireView 通过 USB 把 Android 手机或平板作为 Windows 的复制屏幕或扩展桌面。Windows 端是便携程序，Android 端安装 APK；复制和扩展都可以从控制中心或托盘启动。
 
 ## 下载与升级
 
-从 [GitHub Releases](https://github.com/liujiaxing060903/WireView/releases) 下载同一版本的：
+从 [GitHub Releases](https://github.com/xmp777/WireView/releases) 下载同一版本的：
 
-- `WireView-2.0.2-Windows-x64.zip`：电脑端，完整解压后运行 `WireView 控制中心.exe`。
-- `WireView-2.0.2-release.apk`：Android 接收端，侧载安装并打开。
+- `WireView-2.0.3-Windows-x64.zip`：电脑端，完整解压后运行 `WireView 控制中心.exe`。
+- `WireView-2.0.3-release.apk`：Android 接收端，侧载安装并打开。
 
 Android 包沿用上一公开版 1.1.20 的签名，可以保留数据覆盖安装；不要为升级先卸载旧应用。更新 Windows 时使用完整的新文件夹，不要只替换单个 EXE。原设备设置保存在用户目录中。
 
@@ -17,15 +17,15 @@ Android 包沿用上一公开版 1.1.20 的签名，可以保留数据覆盖安�
 
 - 控制中心：在右上角设置的「关于 WireView」标题右侧检查更新，有新版时弹出下载选项；点击网盘会先将密码df73复制到剪贴板，再打开网盘。平常不额外显示下载区域。
 - 安卓端：打开后自动检查，仅发现新版时在待投屏界面显示「下载新版」，点击可选择下载方式；无需更新时界面保持原样。
-- [GitHub 发布页](https://github.com/liujiaxing060903/WireView/releases/latest)。
+- [GitHub 发布页](https://github.com/xmp777/WireView/releases/latest)。
 - [网盘下载](https://wwbkc.lanzoue.com/b01euxnp0d)，密码：`df73`。
 
-2.0.0及更早版本需要先手动升级一次到2.0.2，之后即可使用更新提示。网盘文件由发布者同步，版本判断以 GitHub 最新正式版为准。
+2.0.0及更早版本需要先手动升级一次到2.0.3，之后即可使用更新提示。网盘文件由发布者同步，版本判断以 GitHub 最新正式版为准。
 
 ## 运行环境
 
 - Windows 10 / Windows 11，x64。
-- Android 6.0 及以上。既有复制和扩展已在 vivo Y66（Android 6.0.1）和小米 8（Android 10）上使用2.0.0真机验证；2.0.2新增更新功能使用小米8验证。
+- Android 6.0 及以上。既有复制和扩展已在 vivo Y66（Android 6.0.1）和小米 8（Android 10）上使用2.0.0真机验证；2.0.3新增更新功能使用小米8验证。
 - 一根可传数据的 USB 线；只支持充电的线不能用于投屏。
 - [Microsoft WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。主界面打不开且暂时不能安装 Runtime 时，可试用包内的 `wireview_control_legacy.exe` 原生回退入口，其界面和功能与主控制中心有所不同。
 - 官方完整的 [Android SDK Platform Tools](https://developer.android.google.cn/tools/releases/platform-tools?hl=zh-cn)。
