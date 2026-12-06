@@ -335,7 +335,9 @@ int run_windows_video_probe() {
     return targets.empty() ? 2 : 0;
 }
 
-int run_desktop_capture_benchmark(std::chrono::seconds duration) {
+int run_desktop_capture_benchmark(
+    std::chrono::seconds duration,
+    std::string_view capture_display_device) {
     if (duration <= std::chrono::seconds::zero()) {
         throw std::invalid_argument("capture duration must be positive");
     }
@@ -345,11 +347,29 @@ int run_desktop_capture_benchmark(std::chrono::seconds duration) {
     if (targets.empty()) {
         throw std::runtime_error("no attached DXGI desktop output was found");
     }
-    const auto primary = std::find_if(
-        targets.begin(),
-        targets.end(),
-        [](const CaptureTarget& target) { return target.primary; });
-    CaptureTarget& target = primary != targets.end() ? *primary : targets.front();
+    CaptureTarget* selected = nullptr;
+    if (capture_display_device.empty()) {
+        const auto primary = std::find_if(
+            targets.begin(),
+            targets.end(),
+            [](const CaptureTarget& target) { return target.primary; });
+        selected = &(primary != targets.end() ? *primary : targets.front());
+    } else {
+        const std::string requested(capture_display_device);
+        const auto target = std::find_if(
+            targets.begin(),
+            targets.end(),
+            [&requested](const CaptureTarget& candidate) {
+                return _stricmp(utf8(candidate.output_description.DeviceName).c_str(),
+                    requested.c_str()) == 0;
+            });
+        if (target == targets.end()) {
+            throw std::runtime_error(
+                "requested capture display is unavailable: " + requested);
+        }
+        selected = &*target;
+    }
+    CaptureTarget& target = *selected;
 
     std::cout << "Capturing " << utf8(target.output_description.DeviceName)
               << " on " << utf8(target.adapter_description.Description)

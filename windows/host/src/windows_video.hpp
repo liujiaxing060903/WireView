@@ -75,7 +75,9 @@ int run_desktop_display_list();
 // empty device name means the current primary display.
 DesktopCaptureArea resolve_desktop_capture_area(std::string_view capture_display_device = {});
 
-int run_desktop_capture_benchmark(std::chrono::seconds duration);
+int run_desktop_capture_benchmark(
+    std::chrono::seconds duration,
+    std::string_view capture_display_device = {});
 
 int run_desktop_encode_benchmark(std::chrono::seconds duration);
 

@@ -188,13 +188,20 @@ int main(int argument_count, char** arguments) {
             std::cout << "Removed Parsec VDD driver index " << display_index << '\n';
             return 0;
         }
-        if (argument_count == 3 && std::string_view(arguments[1]) == "--capture-benchmark") {
+        if (argument_count >= 3 && std::string_view(arguments[1]) == "--capture-benchmark") {
             const int seconds = std::stoi(arguments[2]);
             if (seconds < 1 || seconds > 60) {
                 throw std::invalid_argument("capture duration must be between 1 and 60 seconds");
             }
+            std::string capture_display_device;
+            if (argument_count == 5 && std::string_view(arguments[3]) == "--display") {
+                capture_display_device = arguments[4];
+            } else if (argument_count != 3) {
+                throw std::invalid_argument(
+                    "--capture-benchmark options are optional --display \\\\.\\DISPLAYn");
+            }
             return wireview::host::run_desktop_capture_benchmark(
-                std::chrono::seconds(seconds));
+                std::chrono::seconds(seconds), capture_display_device);
         }
         if (argument_count == 3 && std::string_view(arguments[1]) == "--encode-benchmark") {
             const int seconds = std::stoi(arguments[2]);
@@ -457,7 +464,7 @@ int main(int argument_count, char** arguments) {
         }
         if (argument_count != 1) {
             std::cerr << "Usage: wireview_host [--listen|--loopback|--listen-idd-relay|--probe-video|--list-displays|--probe-parsec-vdd|--remove-parsec-vdd-index <index>|"
-                         "--capture-benchmark <seconds>|--encode-benchmark <seconds>|"
+                         "--capture-benchmark <seconds> [--display \\\\.\\DISPLAYn]|--encode-benchmark <seconds>|"
                          "--stream-desktop <seconds> [--input-log-only] [--size WIDTHxHEIGHT] [--frame-rate 60|120] [--display \\\\.\\DISPLAYn|--parsec-vdd] [--status-file PATH] [--reconnect-count N] [--transport adb|winusb]|"
                          "--reconnect-desktop <seconds> [--size WIDTHxHEIGHT] [--frame-rate 60|120] [--display \\\\.\\DISPLAYn] [--status-file PATH]|"
                          "--stream <annex-b.h264>]\n";
