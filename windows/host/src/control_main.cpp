@@ -640,7 +640,7 @@ bool start_session(HWND window, bool enable_input, bool device_preview, bool dev
 bool start_primary_copy(HWND window, bool enable_input);
 void start_copy_with_owned_display(HWND window, bool enable_input);
 void begin_simple_extension(bool enable_input);
-void set_status(const std::wstring& text);
+void set_status(const std::wstring& text, bool force = false);
 std::string wide_to_utf8(std::wstring_view value);
 void log_control_event(std::wstring_view category, std::wstring detail);
 std::wstring describe_display_choices_for_log();
@@ -1516,51 +1516,67 @@ std::wstring describe_display_choices_for_log() {
     return result.empty() ? L"<none>" : result;
 }
 
-void set_status(const std::wstring& text) {
-    if (g_state.current_status == text) {
+bool control_ui_visible() {
+    return (g_state.window != nullptr && IsWindowVisible(g_state.window) != FALSE) ||
+        (g_state.simple_window != nullptr && IsWindowVisible(g_state.simple_window) != FALSE);
+}
+
+void set_status(const std::wstring& text, bool force) {
+    if (!force && g_state.current_status == text) {
         return;
     }
     g_state.current_status = text;
     log_control_event(L"status", text);
-    std::wstring display_text;
-    display_text.reserve(text.size() +
-        static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')));
-    for (std::size_t index = 0U; index < text.size(); ++index) {
-        if (text[index] == L'\n' && (index == 0U || text[index - 1U] != L'\r')) {
-            display_text.push_back(L'\r');
+    // Session diagnostics update several times per second. A hidden device
+    // worker must not keep repainting its native controls: on Windows 10 +
+    // NVIDIA that periodic composition makes unrelated windows such as Task
+    // Manager flicker. The dashboard snapshot is still sent to the visible
+    // control-center window below.
+    if (control_ui_visible()) {
+        std::wstring display_text;
+        display_text.reserve(text.size() +
+            static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')));
+        for (std::size_t index = 0U; index < text.size(); ++index) {
+            if (text[index] == L'\n' && (index == 0U || text[index - 1U] != L'\r')) {
+                display_text.push_back(L'\r');
+            }
+            display_text.push_back(text[index]);
         }
-        display_text.push_back(text[index]);
-    }
-    const auto write_status = [&display_text](HWND status_control) {
-        if (status_control == nullptr) {
-            return;
+        const auto write_status = [&display_text](HWND status_control) {
+            if (status_control == nullptr) {
+                return;
+            }
+            const LRESULT first_visible_line = SendMessageW(
+                status_control, EM_GETFIRSTVISIBLELINE, 0U, 0);
+            SetWindowTextW(status_control, display_text.c_str());
+            if (first_visible_line > 0) {
+                SendMessageW(status_control, EM_LINESCROLL, 0U, first_visible_line);
+            }
+        };
+        write_status(g_state.status);
+        if (g_state.simple_status != nullptr) {
+            const std::size_t simple_end = text.find(L'\n');
+            const std::wstring simple_text = text.substr(
+                0U, simple_end == std::wstring::npos ? text.size() : simple_end);
+            SetWindowTextW(g_state.simple_status, simple_text.c_str());
         }
-        const LRESULT first_visible_line = SendMessageW(
-            status_control, EM_GETFIRSTVISIBLELINE, 0U, 0);
-        SetWindowTextW(status_control, display_text.c_str());
-        if (first_visible_line > 0) {
-            SendMessageW(status_control, EM_LINESCROLL, 0U, first_visible_line);
-        }
-    };
-    write_status(g_state.status);
-    if (g_state.simple_status != nullptr) {
-        const std::size_t simple_end = text.find(L'\n');
-        const std::wstring simple_text = text.substr(
-            0U, simple_end == std::wstring::npos ? text.size() : simple_end);
-        SetWindowTextW(g_state.simple_status, simple_text.c_str());
-    }
-    InvalidateRect(g_state.window, nullptr, FALSE);
-    InvalidateRect(g_state.simple_window, nullptr, FALSE);
+        InvalidateRect(g_state.window, nullptr, FALSE);
+        InvalidateRect(g_state.simple_window, nullptr, FALSE);
 #ifdef WIREVIEW_WEBVIEW_UI
-    if (!uses_device_dashboard())
+        if (!uses_device_dashboard())
 #endif
-    {
-        const std::size_t line_break = text.find(L'\n');
-        update_tray_tooltip(L"WireView: " + text.substr(0U, line_break));
+        {
+            const std::size_t line_break = text.find(L'\n');
+            update_tray_tooltip(L"WireView: " + text.substr(0U, line_break));
+        }
+        refresh_diagnostics_output();
     }
-    refresh_diagnostics_output();
 #ifdef WIREVIEW_WEBVIEW_UI
-    publish_web_state();
+    // A hidden device worker still feeds the visible dashboard through
+    // WM_COPYDATA; only a hidden standalone control center can skip publishing.
+    if (control_ui_visible() || g_dashboard_owner != nullptr) {
+        publish_web_state();
+    }
 #endif
 }
 
@@ -5338,6 +5354,9 @@ void poll_dashboard_commands() {
 }
 
 void publish_dashboard_state() {
+    // Hidden dashboards must not keep composing WebView content or repainting
+    // the tray; refresh once when the window is shown again.
+    if (!control_ui_visible()) { return; }
     const auto running = static_cast<std::size_t>(std::count_if(g_dashboard_devices.begin(), g_dashboard_devices.end(),
         [](const auto& device) { return device.running; }));
     if (g_last_dashboard_tray_count != running) {
@@ -5582,6 +5601,9 @@ void show_dashboard_tray_menu(HWND window) {
 
 void publish_web_state() {
     if (g_state.exiting) { return; }
+    // A hidden standalone control center has no visible UI to update. A hidden
+    // device worker still has to publish snapshots to its owner window.
+    if (!control_ui_visible() && g_dashboard_owner == nullptr) { return; }
     if (uses_device_dashboard()) {
         publish_dashboard_state();
         return;
@@ -7039,7 +7061,7 @@ LRESULT CALLBACK window_procedure(HWND window, UINT message, WPARAM wparam, LPAR
                 const bool was_visible = g_webview_host->is_visible();
                 const bool visible = IsWindowVisible(window) != FALSE && IsIconic(window) == FALSE;
                 g_webview_host->set_visible(visible);
-                if (visible && !was_visible) { publish_web_state(); }
+                if (visible && !was_visible) { set_status(g_state.current_status, true); }
             }
             // DefWindowProc must still deliver WM_SIZE and WM_MOVE.
             break;
