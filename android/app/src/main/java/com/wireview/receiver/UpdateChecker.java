@@ -8,11 +8,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 final class UpdateChecker {
-    static final String DOWNLOAD_URL = "https://github.com/liujiaxing060903/WireView/releases/latest";
+    static final String DOWNLOAD_URL = "https://github.com/xmp777/WireView/releases/latest";
 
     static String latestVersion() throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
-                "https://api.github.com/repos/liujiaxing060903/WireView/releases/latest").openConnection();
+                "https://api.github.com/repos/xmp777/WireView/releases/latest").openConnection();
         connection.setConnectTimeout(8000);
         connection.setReadTimeout(8000);
         connection.setRequestProperty("User-Agent", "WireView/" + BuildConfig.VERSION_NAME);

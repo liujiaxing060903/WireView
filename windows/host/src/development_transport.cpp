@@ -13,6 +13,7 @@
 #include <WS2tcpip.h>
 
 #include "cursor_latency.hpp"
+#include "decode_limits.hpp"
 #include "frame_pacer.hpp"
 #include "session_performance_log.hpp"
 #include "send_rate_window.hpp"
@@ -159,7 +160,7 @@ public:
 
     void device_profile(
         std::uint16_t width, std::uint16_t height, double refresh_hz, double maximum_refresh_hz,
-        std::string_view manufacturer, bool tablet) {
+        std::string_view manufacturer, bool tablet, DecodeLimits decode_limits) {
         std::lock_guard lock(mutex_);
         android_width_ = width;
         android_height_ = height;
@@ -167,6 +168,9 @@ public:
         android_max_refresh_hz_ = maximum_refresh_hz;
         android_manufacturer_ = manufacturer;
         android_device_type_ = tablet ? "tablet" : "phone";
+        decoder_max_width_ = decode_limits.max_width;
+        decoder_max_height_ = decode_limits.max_height;
+        decoder_max_blocks_per_second_ = decode_limits.max_blocks_per_second;
         publish_locked();
     }
 
@@ -333,6 +337,9 @@ private:
                    << "android_height=" << android_height_ << '\n'
                    << "android_refresh_hz=" << android_refresh_hz_ << '\n'
                    << "android_max_refresh_hz=" << android_max_refresh_hz_ << '\n'
+                   << "decoder_max_width=" << decoder_max_width_ << '\n'
+                   << "decoder_max_height=" << decoder_max_height_ << '\n'
+                   << "decoder_max_blocks_per_second=" << decoder_max_blocks_per_second_ << '\n'
                    << "android_manufacturer=" << single_line(android_manufacturer_) << '\n'
                    << "android_device_type=" << android_device_type_ << '\n'
                    << "decoder_health_seen=" << (decoder_health_seen_ ? 1 : 0) << '\n'
@@ -377,6 +384,9 @@ private:
     std::uint32_t decoder_errors_{};
     std::uint16_t android_width_{};
     std::uint16_t android_height_{};
+    std::uint16_t decoder_max_width_{};
+    std::uint16_t decoder_max_height_{};
+    std::uint32_t decoder_max_blocks_per_second_{};
     bool decoder_hardware_{};
     bool decoder_software_{};
     bool decoder_low_latency_{};
@@ -401,6 +411,7 @@ struct AndroidDeviceProfile {
     std::uint16_t height{};
     double active_refresh_hz{};
     double maximum_refresh_hz{};
+    DecodeLimits decode_limits;
     bool available{false};
     bool tablet{true};
 };
@@ -412,20 +423,30 @@ struct AndroidDeviceProfile {
         (static_cast<std::uint16_t>(bytes[offset + 1U]) << 8U);
 }
 
+[[nodiscard]] std::uint32_t read_u32_le(std::span<const std::uint8_t> bytes, std::size_t offset) {
+    return static_cast<std::uint32_t>(bytes[offset]) |
+        (static_cast<std::uint32_t>(bytes[offset + 1U]) << 8U) |
+        (static_cast<std::uint32_t>(bytes[offset + 2U]) << 16U) |
+        (static_cast<std::uint32_t>(bytes[offset + 3U]) << 24U);
+}
+
 [[nodiscard]] AndroidDeviceProfile parse_hello_ack(
     std::span<const std::uint8_t> payload) {
     constexpr std::array<std::uint8_t, 4> kProfileMagic{'W', 'V', 'P', 'C'};
     AndroidDeviceProfile profile;
     if (payload.size() < 18U ||
         !std::equal(kProfileMagic.begin(), kProfileMagic.end(), payload.begin()) ||
-        (payload[4U] != 1U && payload[4U] != 2U)) {
+        (payload[4U] != 1U && payload[4U] != 2U && payload[4U] != 3U)) {
         profile.client_name.assign(payload.begin(), payload.end());
         return profile;
     }
+    const std::uint8_t schema = payload[4U];
     const std::size_t name_length = read_u16_le(payload, 14U);
-    const std::size_t manufacturer_length = payload[4U] >= 2U
+    const std::size_t manufacturer_length = schema >= 2U
         ? read_u16_le(payload, 16U) : 0U;
-    if (18U + name_length + manufacturer_length != payload.size()) {
+    // Schema 3 appends the selected hardware decoder limits after the names.
+    const std::size_t decode_limit_bytes = schema >= 3U ? 8U : 0U;
+    if (18U + name_length + manufacturer_length + decode_limit_bytes != payload.size()) {
         profile.client_name.assign(payload.begin(), payload.end());
         return profile;
     }
@@ -438,8 +459,14 @@ struct AndroidDeviceProfile {
     profile.height = read_u16_le(payload, 8U);
     profile.active_refresh_hz = static_cast<double>(read_u16_le(payload, 10U)) / 100.0;
     profile.maximum_refresh_hz = static_cast<double>(read_u16_le(payload, 12U)) / 100.0;
+    if (schema >= 3U) {
+        const std::size_t limits_offset = 18U + name_length + manufacturer_length;
+        profile.decode_limits.max_width = read_u16_le(payload, limits_offset);
+        profile.decode_limits.max_height = read_u16_le(payload, limits_offset + 2U);
+        profile.decode_limits.max_blocks_per_second = read_u32_le(payload, limits_offset + 4U);
+    }
     profile.available = profile.width != 0U && profile.height != 0U;
-    profile.tablet = payload[4U] == 1U || (payload[5U] & 1U) != 0U;
+    profile.tablet = schema == 1U || (payload[5U] & 1U) != 0U;
     return profile;
 }
 
@@ -919,7 +946,8 @@ void send_desktop_stream(
     std::uint16_t frame_rate,
     std::string_view capture_display_device,
     DevelopmentStatusPublisher* status,
-    float cursor_size_scale) {
+    float cursor_size_scale,
+    DecodeLimits decode_limits) {
     std::optional<SessionPerformanceLog> comparison_log;
     if (cursor_diagnostics_enabled()) {
         std::array<wchar_t, 32768> directory{};
@@ -1141,7 +1169,8 @@ void send_desktop_stream(
             output_height,
             frame_rate,
             capture_display_device,
-            cursor_size_scale);
+            cursor_size_scale,
+            decode_limits);
     } catch (...) {
         input_running.store(false);
         input_thread.join();
@@ -1297,13 +1326,32 @@ int run_connected_stream_impl(
                   << client_profile.height << " @ " << client_profile.active_refresh_hz
                   << " Hz (max " << client_profile.maximum_refresh_hz << " Hz)\n";
     }
+    if (client_profile.decode_limits.known()) {
+        std::cout << "Android decoder limits: " << client_profile.decode_limits.max_width << 'x'
+                  << client_profile.decode_limits.max_height << " | blocksPerSecond="
+                  << client_profile.decode_limits.max_blocks_per_second << '\n';
+    }
+    std::uint16_t effective_output_width = output_width;
+    std::uint16_t effective_output_height = output_height;
+    if (effective_output_width != 0U && effective_output_height != 0U) {
+        const auto clamped = clamp_to_decode_limits(
+            effective_output_width, effective_output_height, desktop_frame_rate,
+            client_profile.decode_limits);
+        if (clamped.first != effective_output_width || clamped.second != effective_output_height) {
+            std::cout << "Adjusted stream size for the Android decoder: "
+                      << effective_output_width << 'x' << effective_output_height << " -> "
+                      << clamped.first << 'x' << clamped.second << '\n';
+            effective_output_width = clamped.first;
+            effective_output_height = clamped.second;
+        }
+    }
     if (status != nullptr) {
         status->connected(client_name);
         if (client_profile.available) {
             status->device_profile(
                 client_profile.width, client_profile.height, client_profile.active_refresh_hz,
                 client_profile.maximum_refresh_hz, client_profile.manufacturer,
-                client_profile.tablet);
+                client_profile.tablet, client_profile.decode_limits);
         }
     }
     if (annex_b_path != nullptr) {
@@ -1313,12 +1361,13 @@ int run_connected_stream_impl(
             stream,
             desktop_stream_duration,
             inject_input,
-            output_width,
-            output_height,
+            effective_output_width,
+            effective_output_height,
             desktop_frame_rate,
             capture_display_device,
             status,
-            cursor_size_scale);
+            cursor_size_scale,
+            client_profile.decode_limits);
     }
     return 0;
 }
@@ -1513,7 +1562,11 @@ int run_device_preview_server(
                   << profile.maximum_refresh_hz << " Hz)\n";
         status.device_profile(
             profile.width, profile.height, profile.active_refresh_hz, profile.maximum_refresh_hz,
-            profile.manufacturer, profile.tablet);
+            profile.manufacturer, profile.tablet, profile.decode_limits);
+    }
+    if (profile.decode_limits.known()) {
+        std::cout << "Android decoder limits: " << profile.decode_limits.max_width << 'x'
+                  << profile.decode_limits.max_height << '\n';
     }
     status.connected(profile.client_name);
     if (draw_preview) {

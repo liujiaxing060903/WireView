@@ -304,6 +304,9 @@ struct ControlState {
     std::uint16_t detected_device_width{};
     std::uint16_t detected_device_height{};
     std::uint16_t detected_device_max_refresh{};
+    std::uint16_t detected_decoder_max_width{};
+    std::uint16_t detected_decoder_max_height{};
+    std::uint32_t detected_decoder_max_blocks_per_second{};
     std::optional<RecoveredVddSession> recovered_vdd_session;
     std::size_t recovered_vdd_record_count{0U};
 };
@@ -637,7 +640,7 @@ bool start_session(HWND window, bool enable_input, bool device_preview, bool dev
 bool start_primary_copy(HWND window, bool enable_input);
 void start_copy_with_owned_display(HWND window, bool enable_input);
 void begin_simple_extension(bool enable_input);
-void set_status(const std::wstring& text);
+void set_status(const std::wstring& text, bool force = false);
 std::string wide_to_utf8(std::wstring_view value);
 void log_control_event(std::wstring_view category, std::wstring detail);
 std::wstring describe_display_choices_for_log();
@@ -1004,10 +1007,24 @@ void apply_detected_device_profile(
     const std::wstring& width_text,
     const std::wstring& height_text,
     const std::wstring& active_refresh_text,
-    const std::wstring& maximum_refresh_text) {
+    const std::wstring& maximum_refresh_text,
+    const std::wstring& decoder_width_text = L"",
+    const std::wstring& decoder_height_text = L"",
+    const std::wstring& decoder_blocks_text = L"") {
     const auto nominal_refresh = [](const std::wstring& text) -> std::uint16_t {
         const double hz = std::wcstod(text.c_str(), nullptr);
         return hz >= 1.0 && hz <= 1000.0 ? static_cast<std::uint16_t>(std::lround(hz)) : 0U;
+    };
+    const auto parse_unsigned = [](const std::wstring& text, std::uint32_t maximum) -> std::uint32_t {
+        if (text.empty()) {
+            return 0U;
+        }
+        try {
+            const unsigned long value = std::stoul(text);
+            return value <= maximum ? static_cast<std::uint32_t>(value) : 0U;
+        } catch (const std::exception&) {
+            return 0U;
+        }
     };
     try {
         const unsigned long width = std::stoul(width_text);
@@ -1017,17 +1034,29 @@ void apply_detected_device_profile(
         if (width == 0UL || height == 0UL || width > 65535UL || height > 65535UL) {
             return;
         }
+        const auto decoder_width = static_cast<std::uint16_t>(
+            parse_unsigned(decoder_width_text, 65535U));
+        const auto decoder_height = static_cast<std::uint16_t>(
+            parse_unsigned(decoder_height_text, 65535U));
+        const auto decoder_blocks = parse_unsigned(
+            decoder_blocks_text, (std::numeric_limits<std::uint32_t>::max)());
         const auto resolution = std::pair{
             static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)};
         g_state.device_active_refresh = active_refresh != 0U ? std::to_wstring(active_refresh) : L"--";
         if (g_state.detected_device_width == resolution.first &&
             g_state.detected_device_height == resolution.second &&
-            g_state.detected_device_max_refresh == maximum_refresh) {
+            g_state.detected_device_max_refresh == maximum_refresh &&
+            g_state.detected_decoder_max_width == decoder_width &&
+            g_state.detected_decoder_max_height == decoder_height &&
+            g_state.detected_decoder_max_blocks_per_second == decoder_blocks) {
             return;
         }
         g_state.detected_device_width = resolution.first;
         g_state.detected_device_height = resolution.second;
         g_state.detected_device_max_refresh = maximum_refresh;
+        g_state.detected_decoder_max_width = decoder_width;
+        g_state.detected_decoder_max_height = decoder_height;
+        g_state.detected_decoder_max_blocks_per_second = decoder_blocks;
         const bool high_refresh = maximum_refresh >= 119U;
         const std::uint16_t vdd_refresh = maximum_refresh == 60U || maximum_refresh == 144U
             ? maximum_refresh : 240U;
@@ -1044,6 +1073,10 @@ void apply_detected_device_profile(
         g_state.device_profile_note = L"已识别设备 " + std::to_wstring(width) + L"×" +
             std::to_wstring(height) + L"。推荐副屏档位 " + std::to_wstring(vdd_refresh) +
             L" Hz，主机发送目标 " + (high_refresh ? L"120 FPS。" : L"60 FPS。");
+        if (decoder_width >= 32U && decoder_height >= 32U) {
+            g_state.device_profile_note += L"设备解码上限 " + std::to_wstring(decoder_width) +
+                L"×" + std::to_wstring(decoder_height) + L"，超出上限的视频会自动等比缩小。";
+        }
         update_recommendation();
     } catch (const std::exception&) {
     }
@@ -1483,51 +1516,67 @@ std::wstring describe_display_choices_for_log() {
     return result.empty() ? L"<none>" : result;
 }
 
-void set_status(const std::wstring& text) {
-    if (g_state.current_status == text) {
+bool control_ui_visible() {
+    return (g_state.window != nullptr && IsWindowVisible(g_state.window) != FALSE) ||
+        (g_state.simple_window != nullptr && IsWindowVisible(g_state.simple_window) != FALSE);
+}
+
+void set_status(const std::wstring& text, bool force) {
+    if (!force && g_state.current_status == text) {
         return;
     }
     g_state.current_status = text;
     log_control_event(L"status", text);
-    std::wstring display_text;
-    display_text.reserve(text.size() +
-        static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')));
-    for (std::size_t index = 0U; index < text.size(); ++index) {
-        if (text[index] == L'\n' && (index == 0U || text[index - 1U] != L'\r')) {
-            display_text.push_back(L'\r');
+    // Session diagnostics update several times per second. A hidden device
+    // worker must not keep repainting its native controls: on Windows 10 +
+    // NVIDIA that periodic composition makes unrelated windows such as Task
+    // Manager flicker. The dashboard snapshot is still sent to the visible
+    // control-center window below.
+    if (control_ui_visible()) {
+        std::wstring display_text;
+        display_text.reserve(text.size() +
+            static_cast<std::size_t>(std::count(text.begin(), text.end(), L'\n')));
+        for (std::size_t index = 0U; index < text.size(); ++index) {
+            if (text[index] == L'\n' && (index == 0U || text[index - 1U] != L'\r')) {
+                display_text.push_back(L'\r');
+            }
+            display_text.push_back(text[index]);
         }
-        display_text.push_back(text[index]);
-    }
-    const auto write_status = [&display_text](HWND status_control) {
-        if (status_control == nullptr) {
-            return;
+        const auto write_status = [&display_text](HWND status_control) {
+            if (status_control == nullptr) {
+                return;
+            }
+            const LRESULT first_visible_line = SendMessageW(
+                status_control, EM_GETFIRSTVISIBLELINE, 0U, 0);
+            SetWindowTextW(status_control, display_text.c_str());
+            if (first_visible_line > 0) {
+                SendMessageW(status_control, EM_LINESCROLL, 0U, first_visible_line);
+            }
+        };
+        write_status(g_state.status);
+        if (g_state.simple_status != nullptr) {
+            const std::size_t simple_end = text.find(L'\n');
+            const std::wstring simple_text = text.substr(
+                0U, simple_end == std::wstring::npos ? text.size() : simple_end);
+            SetWindowTextW(g_state.simple_status, simple_text.c_str());
         }
-        const LRESULT first_visible_line = SendMessageW(
-            status_control, EM_GETFIRSTVISIBLELINE, 0U, 0);
-        SetWindowTextW(status_control, display_text.c_str());
-        if (first_visible_line > 0) {
-            SendMessageW(status_control, EM_LINESCROLL, 0U, first_visible_line);
-        }
-    };
-    write_status(g_state.status);
-    if (g_state.simple_status != nullptr) {
-        const std::size_t simple_end = text.find(L'\n');
-        const std::wstring simple_text = text.substr(
-            0U, simple_end == std::wstring::npos ? text.size() : simple_end);
-        SetWindowTextW(g_state.simple_status, simple_text.c_str());
-    }
-    InvalidateRect(g_state.window, nullptr, FALSE);
-    InvalidateRect(g_state.simple_window, nullptr, FALSE);
+        InvalidateRect(g_state.window, nullptr, FALSE);
+        InvalidateRect(g_state.simple_window, nullptr, FALSE);
 #ifdef WIREVIEW_WEBVIEW_UI
-    if (!uses_device_dashboard())
+        if (!uses_device_dashboard())
 #endif
-    {
-        const std::size_t line_break = text.find(L'\n');
-        update_tray_tooltip(L"WireView: " + text.substr(0U, line_break));
+        {
+            const std::size_t line_break = text.find(L'\n');
+            update_tray_tooltip(L"WireView: " + text.substr(0U, line_break));
+        }
+        refresh_diagnostics_output();
     }
-    refresh_diagnostics_output();
 #ifdef WIREVIEW_WEBVIEW_UI
-    publish_web_state();
+    // A hidden device worker still feeds the visible dashboard through
+    // WM_COPYDATA; only a hidden standalone control center can skip publishing.
+    if (control_ui_visible() || g_dashboard_owner != nullptr) {
+        publish_web_state();
+    }
 #endif
 }
 
@@ -1886,6 +1935,9 @@ void reset_android_device_identity() {
     g_state.detected_device_width = 0U;
     g_state.detected_device_height = 0U;
     g_state.detected_device_max_refresh = 0U;
+    g_state.detected_decoder_max_width = 0U;
+    g_state.detected_decoder_max_height = 0U;
+    g_state.detected_decoder_max_blocks_per_second = 0U;
     if (g_state.pending_device_mode) {
         g_state.pending_device_mode.reset();
         populate_resolution_selector();
@@ -2329,7 +2381,9 @@ std::optional<std::wstring> read_script_status() {
     const bool has_device_profile = !android_width.empty() && android_width != L"0" &&
         !android_height.empty() && android_height != L"0";
     if (has_device_profile && !android_connection_lost) {
-        apply_detected_device_profile(android_width, android_height, android_refresh_hz, android_max_refresh_hz);
+        apply_detected_device_profile(android_width, android_height, android_refresh_hz, android_max_refresh_hz,
+            value_for(L"decoder_max_width"), value_for(L"decoder_max_height"),
+            value_for(L"decoder_max_blocks_per_second"));
     }
     if (!client.empty() && !android_connection_lost) {
         g_state.device_name = friendly_android_device_name(
@@ -3901,7 +3955,10 @@ void poll_device_detection(HWND window) {
         const auto width = status_value(status, L"android_width");
         if (!width.empty()) {
             apply_detected_device_profile(width, status_value(status, L"android_height"),
-                status_value(status, L"android_refresh_hz"), status_value(status, L"android_max_refresh_hz"));
+                status_value(status, L"android_refresh_hz"), status_value(status, L"android_max_refresh_hz"),
+                status_value(status, L"decoder_max_width"),
+                status_value(status, L"decoder_max_height"),
+                status_value(status, L"decoder_max_blocks_per_second"));
         }
     }
     if (!was_connected) {
@@ -5297,6 +5354,9 @@ void poll_dashboard_commands() {
 }
 
 void publish_dashboard_state() {
+    // Hidden dashboards must not keep composing WebView content or repainting
+    // the tray; refresh once when the window is shown again.
+    if (!control_ui_visible()) { return; }
     const auto running = static_cast<std::size_t>(std::count_if(g_dashboard_devices.begin(), g_dashboard_devices.end(),
         [](const auto& device) { return device.running; }));
     if (g_last_dashboard_tray_count != running) {
@@ -5541,6 +5601,9 @@ void show_dashboard_tray_menu(HWND window) {
 
 void publish_web_state() {
     if (g_state.exiting) { return; }
+    // A hidden standalone control center has no visible UI to update. A hidden
+    // device worker still has to publish snapshots to its owner window.
+    if (!control_ui_visible() && g_dashboard_owner == nullptr) { return; }
     if (uses_device_dashboard()) {
         publish_dashboard_state();
         return;
@@ -5627,6 +5690,10 @@ void publish_web_state() {
     add_string(L"deviceCategory", g_state.device_is_tablet ? L"tablet" : L"phone");
     add_string(L"deviceResolution", g_state.detected_device_width == 0U ? L"" :
         std::to_wstring(g_state.detected_device_width) + L"×" + std::to_wstring(g_state.detected_device_height));
+    add_string(L"decoderLimit", g_state.detected_decoder_max_width < 32U ||
+            g_state.detected_decoder_max_height < 32U ? L"" :
+        std::to_wstring(g_state.detected_decoder_max_width) + L"×" +
+            std::to_wstring(g_state.detected_decoder_max_height));
     add_string(L"deviceRefresh", g_state.device_active_refresh);
     add_string(L"status", g_state.current_status.empty() ? L"准备就绪。" : g_state.current_status);
     add_string(L"resolution", selector_text(g_state.resolution_selector));
@@ -5721,7 +5788,7 @@ void handle_web_message(std::wstring_view message) {
             }
         }
         const auto* url = message == L"open-mirror-page" ? L"https://wwbkc.lanzoue.com/b01euxnp0d"
-            : L"https://github.com/liujiaxing060903/WireView/releases/latest";
+            : L"https://github.com/xmp777/WireView/releases/latest";
         const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open",
             url, nullptr, nullptr, SW_SHOWNORMAL));
         if (result <= 32) { set_status(L"无法打开浏览器，请从 GitHub 下载新版 WireView。"); }
@@ -6994,7 +7061,7 @@ LRESULT CALLBACK window_procedure(HWND window, UINT message, WPARAM wparam, LPAR
                 const bool was_visible = g_webview_host->is_visible();
                 const bool visible = IsWindowVisible(window) != FALSE && IsIconic(window) == FALSE;
                 g_webview_host->set_visible(visible);
-                if (visible && !was_visible) { publish_web_state(); }
+                if (visible && !was_visible) { set_status(g_state.current_status, true); }
             }
             // DefWindowProc must still deliver WM_SIZE and WM_MOVE.
             break;

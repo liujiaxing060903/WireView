@@ -2,7 +2,7 @@
   const emptyDevice = {
     connected: false, running: false, canStartSession: false, canStopSession: false,
     cursorSizePercent: 100, inputEnabled: false, mode: 'copy', resolution: '原生自动',
-    vddMode: '--', frameRate: '60 FPS', deviceResolution: '', deviceRefresh: '--', displays: [], resolutions: [],
+    vddMode: '--', frameRate: '60 FPS', deviceResolution: '', deviceRefresh: '--', decoderLimit: '', displays: [], resolutions: [],
     vddModes: [], selectedDisplay: 0, selectedResolution: 0, selectedVddMode: 0,
     copySources: [], copySource: '', copyResolution: 'auto', copyFrameRate: 60
   };
@@ -117,7 +117,8 @@
       return ['正在重连', '投屏连接已中断，正在尝试恢复'];
     }
     const resolution = state?.deviceResolution
-      ? state.deviceResolution + (state.deviceRefresh === '--' ? '' : ` · ${state.deviceRefresh} Hz`) : '';
+      ? state.deviceResolution + (state.deviceRefresh === '--' ? '' : ` · ${state.deviceRefresh} Hz`)
+        + (state.decoderLimit ? ` · 解码上限 ${state.decoderLimit}` : '') : '';
     if (isStreaming(device)) return [state.mode === 'extend' ? '正在扩展' : '正在复制', resolution || '手机正在显示电脑画面'];
     if (state?.identifying) return ['正在识别', '正在读取设备分辨率和刷新率'];
     if (state?.previewing) return ['画面预览', '手机上显示画面范围'];
@@ -340,8 +341,18 @@
 
     const copySizes = [...new Set([...state.resolutions.map(label => label.match(/^(\d+x\d+)/)?.[1]),
       state.copyResolution === 'auto' ? null : state.copyResolution].filter(Boolean))];
-    const copySizeOptions = `<option value="auto" ${state.copyResolution === 'auto' ? 'selected' : ''}>跟随来源尺寸</option>`
-      + copySizes.map(size => `<option value="${size}" ${size === state.copyResolution ? 'selected' : ''}>${size}</option>`).join('');
+    const decoderLimitMatch = /^(\d+)×(\d+)$/.exec(state.decoderLimit || '');
+    const decoderLimitSize = decoderLimitMatch
+      ? { width: Number(decoderLimitMatch[1]), height: Number(decoderLimitMatch[2]) } : null;
+    const exceedsDecoderLimit = size => {
+      if (!decoderLimitSize) return false;
+      const match = /^(\d+)x(\d+)$/.exec(size);
+      return match
+        ? Number(match[1]) > decoderLimitSize.width || Number(match[2]) > decoderLimitSize.height
+        : false;
+    };
+    const copySizeOptions = `<option value="auto" ${state.copyResolution === 'auto' ? 'selected' : ''}>跟随来源尺寸${decoderLimitSize ? '（超出时自动缩小）' : ''}</option>`
+      + copySizes.map(size => `<option value="${size}" ${size === state.copyResolution ? 'selected' : ''}>${size}${exceedsDecoderLimit(size) ? '（超出解码上限）' : ''}</option>`).join('');
     const vddStatus = state.parsecAvailable ? '驱动可用'
       : device.state ? '驱动未就绪' : '等待检查驱动';
     setMarkup('#advanced-content', `
@@ -355,6 +366,7 @@
         <button type="button" data-command="diagnostics" ${device.state ? '' : 'disabled'}>连接诊断与日志</button>
       </div>
       <p class="dashboard-tool-note">复制的传输设置不改变来源屏幕的设置。预览会在设备上显示等比画框。</p>
+      ${decoderLimitSize ? `<p class="dashboard-tool-note">设备解码上限 ${escape(state.decoderLimit)}；超出上限的复制尺寸会自动等比缩小，帧率过高时也会同步降低分辨率。</p>` : ''}
       <section class="dashboard-vdd" aria-label="Parsec VDD 驱动信息">
         <div class="dashboard-section-title"><h3>Parsec VDD</h3>
           <small>${vddStatus}${state.parsecVersion ? ` · 版本 ${escape(state.parsecVersion)}` : ''}</small></div>

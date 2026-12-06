@@ -6,6 +6,8 @@
 #include <span>
 #include <string_view>
 
+#include "decode_limits.hpp"
+
 namespace wireview::host {
 
 struct DesktopFrameTiming {
@@ -73,7 +75,9 @@ int run_desktop_display_list();
 // empty device name means the current primary display.
 DesktopCaptureArea resolve_desktop_capture_area(std::string_view capture_display_device = {});
 
-int run_desktop_capture_benchmark(std::chrono::seconds duration);
+int run_desktop_capture_benchmark(
+    std::chrono::seconds duration,
+    std::string_view capture_display_device = {});
 
 int run_desktop_encode_benchmark(std::chrono::seconds duration);
 
@@ -84,6 +88,7 @@ int run_desktop_encode_session(
     std::uint16_t output_height = 0U,
     std::uint16_t frame_rate = 60U,
     std::string_view capture_display_device = {},
-    float cursor_size_scale = 1.0F);
+    float cursor_size_scale = 1.0F,
+    DecodeLimits decode_limits = {});
 
 }  // namespace wireview::host

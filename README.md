@@ -6,15 +6,17 @@ WireView 通过 USB 数据线把电脑画面传到 Android 设备：既能复制
 
 视频在电脑与设备之间通过 USB 传输，不依赖 Wi-Fi 或投屏云服务，也不要求手机支持 USB-C DP 视频输出。
 
-[下载安装包](https://github.com/liujiaxing060903/WireView/releases) · [第一次使用](docs/RELEASE_WINDOWS.md) · [2.0.2 更新说明](docs/releases/v2.0.2.md) · [反馈问题](https://github.com/liujiaxing060903/WireView/issues)
+[下载安装包](https://github.com/xmp777/WireView/releases) · [第一次使用](docs/RELEASE_WINDOWS.md) · [2.0.3 更新说明](docs/releases/v2.0.3.md) · [反馈问题](https://github.com/xmp777/WireView/issues)
 
-## 2.0.2：浅色设备图标与更新提示
+## 2.0.3：解码上限兼容与扩展闪烁修复
 
-设备卡片中的手机、平板图标在浅色模式使用浅蓝屏面、浅色边框和柔和阴影。更新入口收在「关于 WireView」标题右侧，平时不额外占行；有新版时弹出 GitHub 和网盘下载选择，电脑端点击网盘会自动复制密码。
+复制模式会读取 Android 设备实际选择的硬件解码器上限，超出时自动等比缩小视频流。OPD2102 的 2560×1440 复制会收敛到 1920×1080，不再因为解码器资源不足而启动失败。
 
-控制中心与安卓接收端在启动和运行中每6小时自动检查，控制中心另提供手动检查。安卓仅发现新版时显示下载入口，无需更新时保持原界面。发现新版后可选择 [GitHub](https://github.com/liujiaxing060903/WireView/releases/latest) 或 [网盘](https://wwbkc.lanzoue.com/b01euxnp0d) 下载，网盘密码 `df73`。安卓使用关闭调试的 Release 构建，沿用旧证书，可保留数据覆盖升级。
+扩展模式修复了任务管理器等无关窗口持续闪烁的问题：隐藏的后台设备窗口不再频繁重绘原生控件，控制中心 WebView2 也改用软件合成，避免干扰桌面合成。
 
-2.0.0及更早版本需要先手动升级到2.0.2，之后才能收到更新提示。
+2.0.2 的设备图标、更新提示、多设备管理、托盘操作和合盖能力保持不变。控制中心与安卓接收端会继续每 6 小时检查 `xmp777/WireView` 的最新正式版；发现新版后可选择 [GitHub](https://github.com/xmp777/WireView/releases/latest) 或 [网盘](https://wwbkc.lanzoue.com/b01euxnp0d) 下载，网盘密码 `df73`。
+
+2.0.0及更早版本需要先手动升级到2.0.3，之后才能收到更新提示。
 
 ## 在一个控制中心管理你的副屏
 

@@ -12,7 +12,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch('https://api.github.com/repos/liujiaxing060903/WireView/releases/latest', {
+      const response = await fetch('https://api.github.com/repos/xmp777/WireView/releases/latest', {
         headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', signal: controller.signal
       });
       if (!response.ok) throw new Error('Update check failed');

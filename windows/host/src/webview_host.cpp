@@ -1,5 +1,7 @@
 #include "webview_host.hpp"
 
+#include <WebView2EnvironmentOptions.h>
+
 #include <objbase.h>
 #include <wrl.h>
 
@@ -20,8 +22,18 @@ bool WebViewHost::initialize(HWND parent, const std::filesystem::path& assets_di
         return false;
     }
 
+    // Chromium's GPU/DirectComposition path can make DWM redraw unrelated
+    // windows (for example Task Manager) while a virtual display is being
+    // captured on Windows 10 + NVIDIA. The control center is a static dashboard,
+    // so render it in software to keep the rest of the desktop stable.
+    Microsoft::WRL::ComPtr<CoreWebView2EnvironmentOptions> environment_options =
+        Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    if (environment_options != nullptr) {
+        environment_options->put_AdditionalBrowserArguments(
+            L"--disable-direct-composition --disable-gpu-compositing --disable-gpu");
+    }
     const HRESULT create_result = CreateCoreWebView2EnvironmentWithOptions(
-        nullptr, nullptr, nullptr,
+        nullptr, nullptr, environment_options.Get(),
         Microsoft::WRL::Callback<
             ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [this](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
