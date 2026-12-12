@@ -2405,6 +2405,12 @@ int run_desktop_encode_session(
 
     std::optional<FramePacer> amf_pacer;
     if (use_amf) { amf_pacer.emplace(); }
+    // Keep NVIDIA MFT event polling and pacing off the coarse Windows sleep tick.
+    std::optional<FramePacer> nv_pacer;
+    if (frame_rate == 120U && target->adapter_description.VendorId == 0x10DEU) {
+        nv_pacer.emplace();
+        std::cout << "WireView local build: NVIDIA 120 FPS high-resolution pacing enabled\n";
+    }
     auto next_capture_poll = Clock::time_point{};
     bool prefetched_fresh = false;
     std::unique_ptr<void, decltype(&UnmapViewOfFile)> probe_phase(nullptr, &UnmapViewOfFile);
@@ -2433,7 +2439,11 @@ int run_desktop_encode_session(
                 throw std::runtime_error("hardware encoder drain timed out");
             }
             const auto poll_started = micros(Clock::now());
-            encoder->wait_for_event(50U);
+            if (nv_pacer) {
+                nv_pacer->wait_for(std::chrono::milliseconds(1));
+            } else {
+                encoder->wait_for_event(50U);
+            }
             poll_wait_us += micros(Clock::now()) - poll_started;
             ++empty_polls;
             continue;
@@ -2492,7 +2502,11 @@ int run_desktop_encode_session(
                     }
                 }
                 const auto pace_started = micros(Clock::now());
-                std::this_thread::sleep_until(scheduled);
+                if (nv_pacer) {
+                    nv_pacer->wait_until(scheduled);
+                } else {
+                    std::this_thread::sleep_until(scheduled);
+                }
                 timing.capture_begin_us = micros(Clock::now());
                 pace_wait_us += timing.capture_begin_us - pace_started;
                 const bool fresh_at_submit = keep_pending ? false : frames->refresh(0U);
