@@ -51,15 +51,15 @@ int main() {
                 ++submitted;
             } else if (event == METransformHaveOutput) {
                 const auto output = encoder.take_output();
-                if (output.bytes.empty() || !output.annex_b ||
-                    output.timestamp <= previous || output.timestamp != encoded * 83'333LL) {
+                if (!output || output->bytes.empty() || !output->annex_b ||
+                    output->timestamp <= previous || output->timestamp != encoded * 83'333LL) {
                     throw std::runtime_error("AMD output lost its frame, timestamp, ordering, or Annex B framing");
                 }
-                if ((encoded == 0U || encoded == 4U) && !output.keyframe) {
+                if ((encoded == 0U || encoded == 4U) && !output->keyframe) {
                     throw std::runtime_error("AMD first/recovery frame was not an IDR");
                 }
-                previous = output.timestamp;
-                keys += output.keyframe ? 1U : 0U;
+                previous = output->timestamp;
+                keys += output->keyframe ? 1U : 0U;
                 ++encoded;
             } else if (event == METransformDrainComplete) { complete = true; }
             else if (event == MEUnknown) { encoder.wait_for_event(50U); }
